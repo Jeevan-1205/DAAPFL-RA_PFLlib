@@ -1,1 +1,0 @@
-print("Evaluating SCAFFOLD math...")

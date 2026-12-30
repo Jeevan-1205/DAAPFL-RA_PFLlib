@@ -1,33 +1,50 @@
-# Results
-results/
-checkpoints/
-outputs/
-
-# Models
-models/
-*.pt
-
-# Tile cache
-dataset/xBD/tile_cache/
-
-# Python
+# Python caches
 __pycache__/
-*.pyc
+*.py[cod]
+*$py.class
 
-# IDE
-.vscode/
-.idea/
-
-# Logs
-*.log
-# Virtual Environment
+# Virtual environments
 venv/
+.venv/
+env/
+.conda/
 
-# Generated reports
-*.html
+# Model checkpoints & weights
+models/
+checkpoints/
+*.pt
+*.pth
+*.h5
 
-# Archives
+# Dataset caches, raw imagery & archives
+dataset/xBD/tile_cache/
+*.tif
+*.tiff
+*.tar
+*.tar.gz
 *.zip
 
 # Experiment outputs
 results/
+outputs/
+system/results/
+system/outputs/
+
+# Temporary logs & generated reports
+*.log
+*.out
+*.html
+
+# Jupyter checkpoints
+.ipynb_checkpoints/
+
+# IDE & OS files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Local AI assistant tooling
+.agents/
+.gemini/
+skills-lock.json
