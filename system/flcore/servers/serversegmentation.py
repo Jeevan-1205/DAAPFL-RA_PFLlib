@@ -115,7 +115,8 @@ class ServerSegmentation(Server):
 
         fieldnames = [
             "round", "held_out_idx", "evaluated",
-            "pixel_acc", "dice", "miou", "iou_mean","f1_dam",
+            "pixel_acc", "dice", "miou", "iou_mean", "f1_dam",
+            "f1_damage_only", "f1_arithmetic",   # Phase 3: supplementary damage metrics
             "std_pixel_acc", "std_miou", "train_loss",
             "round_time_sec",
         ]
@@ -411,11 +412,20 @@ class ServerSegmentation(Server):
         f1_bg = float('nan')
         f1_no_damage, f1_minor, f1_major, f1_destroyed = f1_per_class
 
+        # --- Phase 3: supplementary damage metrics (does NOT change f1_dam) ---
+        _eps = 1e-8
+        _dmg = [max(f, _eps) for f in [f1_minor, f1_major, f1_destroyed]]
+        f1_damage_only = len(_dmg) / sum(1.0 / f for f in _dmg)   # harmonic mean over classes 2-4
+        f1_arithmetic  = (f1_no_damage + f1_minor + f1_major + f1_destroyed) / 4.0
+        # -----------------------------------------------------------------------
+
         self._last_eval_metrics = {
             "pixel_acc": pixel_acc,
             "dice": dice,
             "miou": miou,
-            "f1_dam": f1_dam,
+            "f1_dam": f1_dam,           # original metric — unchanged
+            "f1_damage_only": f1_damage_only,   # harmonic mean over minor+major+destroyed only
+            "f1_arithmetic": f1_arithmetic,     # arithmetic mean over classes 1-4 (diagnostic)
             "iou_mean": iou_mean,
             "std_pixel_acc": float(np.std(client_pixel_accs)),
             "std_miou": float(np.std(client_mious)),
@@ -457,6 +467,33 @@ class ServerSegmentation(Server):
         print(f"Minor      : {f1_minor:.4f}")
         print(f"Major      : {f1_major:.4f}")
         print(f"Destroyed  : {f1_destroyed:.4f}")
+
+        # --- DIAGNOSTIC ADDITION ---
+        cm = global_confusion.float()
+        eps = 1e-8
+        print("\nClass Distribution (Pixels):")
+        labels = ["background", "no_damage", "minor", "major", "destroyed"]
+        for i, name in enumerate(labels):
+            gt = cm[i, :].sum().item()
+            pred = cm[:, i].sum().item()
+            print(f"  {name:11s} : GT={int(gt):10d} | Pred={int(pred):10d}")
+        
+        print("\nPrecision & Recall:")
+        for i, name in enumerate(labels):
+            if i == 0: continue
+            tp = cm[i, i]
+            fp = cm[:, i].sum() - tp
+            fn = cm[i, :].sum() - tp
+            precision = tp / (tp + fp + eps)
+            recall = tp / (tp + fn + eps)
+            print(f"  {name:11s} : Prec={precision:.4f} | Rec={recall:.4f}")
+            
+        f1_damage_only_list = [max(f, eps) for f in [f1_minor, f1_major, f1_destroyed]]
+        f1_damage_only_macro = len(f1_damage_only_list) / sum(1.0 / f for f in f1_damage_only_list)
+        f1_arithmetic = sum([f1_no_damage, f1_minor, f1_major, f1_destroyed]) / 4.0
+        print(f"\nDamage-only Macro F1 : {f1_damage_only_macro:.4f}")
+        print(f"Arithmetic Mean F1   : {f1_arithmetic:.4f}")
+        # ---------------------------
 
         print("\nConfusion Matrix")
         print(global_confusion.cpu().numpy())

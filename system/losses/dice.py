@@ -55,18 +55,29 @@ class DiceLoss(nn.Module):
             denominator + self.smooth
         )
 
-        # Only compute Dice for classes that are actually present in the GT of
-        # this batch (standard present-class masking).  When a class has no GT
-        # pixels, there is no meaningful Dice signal and computing it produces a
-        # suppressive gradient that pushes the model to predict zero probability
-        # for that class — harming rare classes in non-IID federated settings.
-        present = onehot.sum(dim=(0, 2, 3)) > 0
-        if not self.include_background:
-            present[0] = False
+        # Phase 2 Exp 3 (Correctness): Zero the Dice loss for absent classes.
+        #
+        # Problem with old present-class masking: absent classes were excluded
+        # from the mean denominator entirely, which disproportionately scaled up
+        # gradients for the included classes and starved rare minority classes of
+        # learning signal when local batches never sampled them.
+        #
+        # Correct fix: compute Dice for ALL non-background classes, but clamp
+        # the Dice score to 1.0 for absent classes → loss_c = 1 - 1 = 0.
+        # This keeps the mean denominator stable (all classes contribute) while
+        # ensuring absent classes neither add nor subtract from the total loss.
+        #
+        # When a class IS present, its real Dice (< 1) contributes normally.
+        # When a class is ABSENT, loss_c = 0 → no gradient for that class,
+        # but the mean denominator stays at num_damage_classes, keeping gradient
+        # scales stable across rounds.
+        gt_present = onehot.sum(dim=(0, 2, 3)) > 0   # True for classes with GT pixels
+        dice = torch.where(gt_present, dice, torch.ones_like(dice))   # absent → dice=1 → loss=0
 
-        dice = dice[present]
+        if not self.include_background:
+            dice = dice[1:]   # drop background
 
         if dice.numel() == 0:
             return logits.new_tensor(0.)
 
-        return 1 - dice.mean()
+        return 1.0 - dice.mean()

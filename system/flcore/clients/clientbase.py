@@ -78,10 +78,22 @@ class Client(object):
             )
 
         elif args.lr_schedule == "cosine_warm_restarts":
-
+            # Phase 2 Exp 1: FL-compatible T_0 scaling.
+            # In centralized training, lr_t0=6 means 6 full dataset passes.
+            # In FL with local_epochs=1, the scheduler is stepped once per round
+            # so T_0=6 completes a full LR cycle every 6 GLOBAL ROUNDS — too fast.
+            # Fix: scale T_0 by the number of local batches per round so the
+            # effective LR cycle length matches the centralized equivalent.
+            import math
+            local_batches = math.ceil(self.train_samples / args.batch_size)
+            fl_t0 = args.lr_t0 * local_batches   # e.g. 6 * ~150 = 900 rounds
+            print(
+                f"  [LR] CosineWarmRestarts: lr_t0={args.lr_t0} epochs "
+                f"× {local_batches} local batches/round = T_0={fl_t0} scheduler steps"
+            )
             self.learning_rate_scheduler = torch.optim.lr_scheduler.CosineAnnealingWarmRestarts(
                 self.optimizer,
-                T_0=args.lr_t0,
+                T_0=fl_t0,
                 T_mult=args.lr_tmult,
             )
 
@@ -110,6 +122,9 @@ class Client(object):
         # Only use weighted sampling for xBD datasets that support has_damage()
         if hasattr(train_data, "has_damage"):
 
+            # --- FIX A (correctness): read from config/args instead of hardcoding 2.0 ---
+            damage_w = getattr(self.args, "damage_sampling_weight", 2.0)
+
             weights = []
 
             damage_tiles = 0
@@ -118,7 +133,7 @@ class Client(object):
             for i in range(len(train_data)):
                 if train_data.has_damage(i):
                     damage_tiles += 1
-                    weights.append(2.0)      # oversample damage
+                    weights.append(damage_w)
                 else:
                     background_tiles += 1
                     weights.append(1.0)
@@ -126,7 +141,8 @@ class Client(object):
             print(
                 f"Client {self.id}: "
                 f"{damage_tiles} damage / "
-                f"{background_tiles} background tiles"
+                f"{background_tiles} background tiles "
+                f"(damage_sampling_weight={damage_w})"
             )
 
             sampler = WeightedRandomSampler(

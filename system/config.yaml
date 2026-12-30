@@ -19,7 +19,7 @@ num_clients: 7
 protocol: standard          # "lodo" or "standard"
 held_out_idx: null         # which client is held out (0-6), only used when protocol: lodo
 
-global_rounds: 200       # bumped from the round-1 smoke test to a real run
+global_rounds: 200       # full training run
 batch_size: 8
 local_learning_rate: 0.0001
 momentum: 0.9
@@ -48,8 +48,9 @@ dice_weight: 0.7   # was 0.5 -- dice already balances per-class fairly, focal do
 focal_weight: 0.3 # was 0.5
  
 
-damage_sampling_weight: 2.0  # weight for tiles with damage in the WeightedRandomSampler
-
+damage_sampling_weight: 5.0  # Phase 2 Exp 2: aligned with centralized baseline (was 2.0)
+                              # centralized train_centralized.py defaults to 5.0 (line 681)
+                              # Fix A wired FL clients to read this from config
 
 lr_schedule: cosine_warm_restarts
 

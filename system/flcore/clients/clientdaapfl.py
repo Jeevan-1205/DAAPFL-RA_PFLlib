@@ -2,11 +2,43 @@ import time
 import torch
 import copy
 import numpy as np
-from torch.utils.data import DataLoader, Subset
+from torch.utils.data import DataLoader, Subset, WeightedRandomSampler
 from flcore.clients.clientsegmentation import clientSegmentation
 from utils.reliability_ala import ReliabilityALA
 from utils.data_utils import read_client_data
 from utils.segmentation_metrics import segmentation_metrics, segmentation_confusion_matrix
+
+
+class DamageAwareSubset:
+    """
+    FIX B (correctness): Drop-in replacement for torch.utils.data.Subset that
+    proxies ``has_damage()`` to the underlying dataset.
+
+    torch.utils.data.Subset does not inherit any custom methods, so after
+    wrapping a dataset in Subset, ``hasattr(ds, "has_damage")`` returns False
+    and the WeightedRandomSampler path in clientbase.load_train_data is
+    silently skipped.  This class delegates all attribute look-ups to the
+    original dataset so that has_damage() works correctly.
+    """
+
+    def __init__(self, dataset, indices):
+        self.dataset = dataset
+        self.indices = indices
+
+    def __len__(self):
+        return len(self.indices)
+
+    def __getitem__(self, idx):
+        return self.dataset[self.indices[idx]]
+
+    def has_damage(self, idx):
+        """Delegate to the original dataset using the real index."""
+        return self.dataset.has_damage(self.indices[idx])
+
+    def __getattr__(self, name):
+        # Forward any other attribute look-ups (e.g. image_paths) to dataset.
+        return getattr(self.dataset, name)
+
 
 class clientDAAPFL(clientSegmentation):
     """DAAPFL-RA client."""
@@ -29,7 +61,9 @@ class clientDAAPFL(clientSegmentation):
         # Load full local training data
         full_train_data = read_client_data(self.dataset, self.id, is_train=True)
         
-        # Partition into 80% train and 20% val
+        # Partition into 80% train and 20% val.
+        # FIX B: use DamageAwareSubset instead of torch Subset so that
+        # has_damage() survives the split and WeightedRandomSampler works.
         dataset_len = len(full_train_data)
         indices = list(range(dataset_len))
         np.random.RandomState(42).shuffle(indices)
@@ -38,8 +72,8 @@ class clientDAAPFL(clientSegmentation):
         train_indices = indices[:split]
         val_indices = indices[split:]
         
-        self.train_data = Subset(full_train_data, train_indices)
-        self.val_data = Subset(full_train_data, val_indices)
+        self.train_data = DamageAwareSubset(full_train_data, train_indices)
+        self.val_data = DamageAwareSubset(full_train_data, val_indices)
         
         self.ALA = ReliabilityALA(
             cid=self.id,
@@ -58,11 +92,55 @@ class clientDAAPFL(clientSegmentation):
         self.G_i = 0.5
 
     def load_train_data(self, batch_size=None):
+        """
+        FIX B (correctness): Build a WeightedRandomSampler using has_damage()
+        from the DamageAwareSubset, matching the logic in clientbase.load_train_data.
+
+        The original implementation used DataLoader(self.train_data, shuffle=True)
+        which silently bypassed all damage oversampling.
+        """
         if batch_size is None:
             batch_size = self.batch_size
-        return DataLoader(self.train_data, batch_size, drop_last=False, shuffle=True)
-        
+
+        # Read damage_sampling_weight from config (same as Fix A in clientbase).
+        damage_w = getattr(self.args, "damage_sampling_weight", 2.0)
+
+        weights = []
+        damage_tiles = 0
+        background_tiles = 0
+
+        for i in range(len(self.train_data)):
+            if self.train_data.has_damage(i):
+                damage_tiles += 1
+                weights.append(damage_w)
+            else:
+                background_tiles += 1
+                weights.append(1.0)
+
+        print(
+            f"[DAAPFL-RA] Client {self.id}: "
+            f"{damage_tiles} damage / {background_tiles} background tiles "
+            f"(damage_sampling_weight={damage_w})"
+        )
+
+        sampler = WeightedRandomSampler(
+            weights,
+            num_samples=len(self.train_data),
+            replacement=True,
+        )
+
+        return DataLoader(
+            self.train_data,
+            batch_size=batch_size,
+            sampler=sampler,
+            shuffle=False,
+            drop_last=True,
+            num_workers=4,
+            pin_memory=True,
+        )
+
     def load_val_data(self, batch_size=None):
+
         if batch_size is None:
             batch_size = self.batch_size
         return DataLoader(self.val_data, batch_size, drop_last=False, shuffle=False)

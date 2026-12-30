@@ -8,7 +8,23 @@ import time
 
 
 XBD_IMG_SIZE = 224
-DATASET_ROOT = Path(__file__).resolve().parents[2] / "dataset"
+
+import os
+
+# --- Kaggle / Cloud environment detection ---
+_dataset_env = os.environ.get("DATASET_ROOT")
+if _dataset_env:
+    DATASET_ROOT = Path(_dataset_env)
+elif Path("/kaggle/input").exists():
+    # Detect dataset path automatically if running inside a Kaggle notebook
+    _k_matches = list(Path("/kaggle/input").glob("**/dataset")) + list(Path("/kaggle/input").glob("**/xBD"))
+    if _k_matches:
+        _m = _k_matches[0]
+        DATASET_ROOT = _m.parent if _m.name == "xBD" else _m
+    else:
+        DATASET_ROOT = Path("/kaggle/input")
+else:
+    DATASET_ROOT = Path(__file__).resolve().parents[2] / "dataset"
 
 
 def read_data(dataset, idx, is_train=True):
@@ -21,6 +37,7 @@ def read_data(dataset, idx, is_train=True):
     with open(file, 'rb') as f:
         data = np.load(f, allow_pickle=True)['data'].tolist()
     return data
+
 # /DATA/BU_Internship_Jeevan/Research/PFLlib/system/utils/data_utils.py
 
 def read_client_data(dataset, idx, is_train=True, few_shot=0):
@@ -134,9 +151,13 @@ class XBDCachedDataset(Dataset):
     def __init__(self, image_paths, mask_paths, image_size=XBD_IMG_SIZE, cache_root=None):
         self.image_paths = [self._to_pair(p) for p in image_paths]
         self.image_size = image_size
-        self.cache_root = Path(cache_root) if cache_root else (
-            DATASET_ROOT / "xBD" / "tile_cache"
-        )
+        _cache_env = os.environ.get("XBD_CACHE_ROOT")
+        if cache_root:
+            self.cache_root = Path(cache_root)
+        elif _cache_env:
+            self.cache_root = Path(_cache_env)
+        else:
+            self.cache_root = DATASET_ROOT / "xBD" / "tile_cache"
 
     def __len__(self):
         return len(self.image_paths)
